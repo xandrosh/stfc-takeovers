@@ -1,0 +1,4 @@
+find zone name collisions
+Find zone defense time collisions
+
+fix issue if alliance name is in zones.csv but not in alliances.csv
