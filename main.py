@@ -11,10 +11,22 @@ KEYWORD_ALLIANCE_STATUS = 'status'
 KEYWORD_REMINDER_DEFTIME = '{TIME}'
 KEYWORD_REMINDER_SYSTEM = '{SYSTEM}'
 KEYWORD_REMINDER_ALLIANCE = '{ALLY}'
+KEYWORD_REMINDER_WEEKDAY = '{DAY}'
 
 KEYWORD_SYSTEM_DATETIME = 'time'
 KEYWORD_SYSTEM_NAME = 'system'
 KEYWORD_SYSTEM_RANK = 'rank'
+
+# English -> Spanish weekday mapping used for header rendering
+WEEKDAY_SPANISH = {
+    'Monday': 'Lunes',
+    'Tuesday': 'Martes',
+    'Wednesday': 'Miércoles',
+    'Thursday': 'Jueves',
+    'Friday': 'Viernes',
+    'Saturday': 'Sábado',
+    'Sunday': 'Domingo'
+}
 
 INPUT_FILE_TEMPLATE_ENTRY = 'entry.tmpl'
 INPUT_FILE_ALLIANCES = 'alliances.csv'
@@ -105,9 +117,39 @@ def generate_reminders(defenses) -> None:
         template = entryFile.read()
 
     for day in defenses.keys():
+        # Prepare header and per-entry template. If the template contains a DAY placeholder
+        # on one of its lines, treat the first such line as the file header and use the
+        # remainder of the template for each zone entry.
+        header_line = None
+        per_entry_template = template
+        # combined weekday header: English/Spanish (if available)
+        spanish = WEEKDAY_SPANISH.get(day, '')
+        # format without spaces around the slash: "English/Spanish"
+        combined_day = f"{day}/{spanish}" if spanish else day
+        if ('{{DAY}}' in template) or (KEYWORD_REMINDER_WEEKDAY in template):
+            lines = template.splitlines()
+            for i, ln in enumerate(lines):
+                if ('{{DAY}}' in ln) or (KEYWORD_REMINDER_WEEKDAY in ln):
+                    # render header line (with English/Spanish) and remove it from per-entry template
+                    header_line = ln.replace('{{DAY}}', combined_day).replace(KEYWORD_REMINDER_WEEKDAY, combined_day)
+                    # remove the header line from the lines list
+                    remaining = lines[:i] + lines[i+1:]
+                    # keep original line endings by joining with '\n'
+                    per_entry_template = "\n".join(remaining)
+                    # also replace any remaining DAY placeholders in the per-entry template
+                    per_entry_template = per_entry_template.replace('{{DAY}}', combined_day)
+                    per_entry_template = per_entry_template.replace(KEYWORD_REMINDER_WEEKDAY, combined_day)
+                    break
+
         with open('reminder_'+day+'.txt', 'w') as dayFile:
+            if header_line:
+                dayFile.write(header_line + "\n\n")
+            else:
+                # If no DAY placeholder, write a simple weekday header (English / Spanish when available)
+                dayFile.write(combined_day + "\n\n")
+
             for zone in defenses[day]:
-                takeover = re.sub(KEYWORD_REMINDER_DEFTIME, zone.getDefenseDiscordTime(), template)
+                takeover = re.sub(KEYWORD_REMINDER_DEFTIME, zone.getDefenseDiscordTime(), per_entry_template)
                 takeover = re.sub(KEYWORD_REMINDER_SYSTEM, zone.getName(), takeover)
                 takeover = re.sub(KEYWORD_REMINDER_ALLIANCE, zone.getAlliance(), takeover)
                 takeover = takeover + "\n"
