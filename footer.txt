@@ -1,0 +1,8 @@
+:tropical_drink: = NO RISK | no risk / sin riesgo
+:green_circle: = LOW RISK | low risk / riesgo bajo
+:yellow_circle: = MEDIUM RISK | medium risk / riesgo medio
+:red_circle: = HIGH RISK | high risk / riesgo alto
+:fire: = DEFINITE DANGER | definite danger / peligro definido
+:shield: = DEFENSE | defense / defensa
+:crossed_swords: = CAPTURE | capture / lucha para capturar
+:scales: = PASSING | passing territory / pasar territorio

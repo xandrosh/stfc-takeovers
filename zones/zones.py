@@ -3,6 +3,7 @@ import zones.rank as rank
 import calendar
 import datetime
 import re
+from zoneinfo import ZoneInfo
 
 # Developers Note: The datetime module cannot parse a weekday (Tuesday)
 # alone without a numerical date. All text dates are interpreted as
@@ -24,7 +25,7 @@ DEFENSE_OFFSET_HOURS = {
 ALLOWED_REGIONS = DEFENSE_OFFSET_HOURS.keys()
 
 class Zone:
-    def __init__(self, name, alliance, zone_rank, defense_time, region) -> None:
+    def __init__(self, name, alliance, zone_rank, defense_time, region, tz_name=None, note=None) -> None:
         assert region in ALLOWED_REGIONS
         self.region = region
         self.name = name
@@ -33,55 +34,109 @@ class Zone:
         assert isinstance(zone_rank, rank.Rank)
         self.rank = zone_rank
 
-        # ALEXDEBUG this is storing defense time
+        # store timezone name (IANA) for regional conversions; may be None
+        self.tz_name = tz_name
+        # optional short note/flag describing the entry (e.g. DEFENSE, HIGH_RISK)
+        self.note = note or ''
+
+        # Parse the weekday and time from the input (e.g. "monday 1pm UTC")
         defense_time = defense_time.strip()
-        defense_time = defense_time.lower()
+        defense_time_lc = defense_time.lower()
 
         pattern = r"^([a-z]{6,9}) ([\d]{1,2}[a-z]{2}) utc$"
-        m = re.match(pattern, defense_time)
-
-        # TODO need a better error handling than assert
-        assert m != None
+        m = re.match(pattern, defense_time_lc)
+        assert m is not None
 
         weekday = m.group(1).capitalize()
-        print("ALEX vetting day")
-        print(weekday)
         assert weekday in ALLOWED_WEEKDAYS
 
-        # Days of the week cannot be parsed without a day of the month. Create
-        # a datetime for the first day of the month and then shift it.
-        defense_time_naive = datetime.datetime.strptime(
-            ARBITRARY_DATE_PREFIX + m.group(2), "%Y %m %d %I%p")
+        # store weekday index (0=Monday ... 6=Sunday)
+        self.weekday_index = ALLOWED_WEEKDAYS.index(weekday)
 
-        # The datetime object created above is 'naive' and does not have an
-        # intrinsic timezone. This data is coming in as UTC and we want to
-        # explicitly set it.
-        defense_time_utc = defense_time_naive.replace(tzinfo=datetime.timezone.utc)
+        # parse just the time portion to obtain hour/minute (use an arbitrary date)
+        tmp = datetime.datetime.strptime(ARBITRARY_DATE_PREFIX + m.group(2), "%Y %m %d %I%p")
+        self.hour = tmp.hour
+        self.minute = tmp.minute
 
-        previous_monday = defense_time_utc + datetime.timedelta(-defense_time_utc.weekday())
-
-        self.defense_time = previous_monday + datetime.timedelta(days= ALLOWED_WEEKDAYS.index(weekday))
-
-        print("ALEXDEBUG the defense day")
-        print(self.defense_time.strftime("%A"))
-
+        # We no longer store a canonical arbitrary UTC datetime; instead we'll
+        # compute the next occurrence relative to 'now' when needed. This allows
+        # correct DST-aware conversions per actual calendar dates.
         return
 
     def getAlliance(self) -> str:
         return self.alliance
     def getName(self) -> str:
         return self.name
+    def getNote(self) -> str:
+        return self.note
     def getDefenseDiscordTime(self) -> str:
+        # Use the next occurrence in UTC for the Discord epoch timestamp
         epoch = int(self.getDefenseTime().timestamp())
         return "<t:" + str(epoch) + ":t>"
     def getDefenseTime(self) -> datetime.datetime:
-        return self.defense_time
+        # Return the next occurrence as a UTC datetime
+        return self.getNextOccurrence()
     def getDefenseWeekday(self) -> str:
         adjusted = self.getRegionalDefenseTime()
-
         return adjusted.strftime('%A')
     def getRegionalDefenseTime(self) -> datetime.datetime:
-        return self.defense_time - datetime.timedelta(hours= DEFENSE_OFFSET_HOURS[self.region])
+        # Compute the next occurrence (in UTC) and convert it to the zone's
+        # local time for display. The stored hour/minute are in UTC (parsed
+        # from the input which uses 'UTC'), so compute the next UTC occurrence
+        # first, then convert to the requested timezone (ZoneInfo) which will
+        # apply DST rules correctly.
+        #
+        # If no tz_name provided or ZoneInfo fails, return the UTC occurrence.
+        try:
+            utc_next = self._compute_next_utc_occurrence()
+        except Exception:
+            # fallback: return a naive UTC datetime constructed from now
+            return datetime.datetime.now(datetime.timezone.utc)
+
+        if self.tz_name:
+            try:
+                tz = ZoneInfo(self.tz_name)
+                return utc_next.astimezone(tz)
+            except Exception:
+                return utc_next
+
+        # final fallback: return UTC occurrence
+        return utc_next
+
+    def _compute_next_local_occurrence(self, tz: datetime.tzinfo, reference: datetime.datetime = None) -> datetime.datetime:
+        """(deprecated) kept for compatibility; prefer _compute_next_utc_occurrence."""
+        return self._compute_next_utc_occurrence().astimezone(tz)
+
+    def _compute_next_utc_occurrence(self, reference: datetime.datetime = None) -> datetime.datetime:
+        """Return the next weekly occurrence as a timezone-aware UTC datetime.
+
+        The stored hour/minute are interpreted as UTC (because input times use
+        the 'UTC' suffix). This computes the next date/time in UTC matching
+        the configured weekday and time.
+        """
+        from datetime import timedelta
+
+        if reference is None:
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+        else:
+            now_utc = reference.astimezone(datetime.timezone.utc)
+
+        today_idx = now_utc.weekday()
+        days_ahead = (self.weekday_index - today_idx) % 7
+
+        event_time_today_utc = datetime.datetime.combine(now_utc.date(), datetime.time(self.hour, self.minute), tzinfo=datetime.timezone.utc)
+        if days_ahead == 0 and event_time_today_utc <= now_utc:
+            days_ahead = 7
+
+        target_date = now_utc.date() + datetime.timedelta(days=days_ahead)
+        utc_dt = datetime.datetime.combine(target_date, datetime.time(self.hour, self.minute), tzinfo=datetime.timezone.utc)
+        return utc_dt
+
+    def getNextOccurrence(self) -> datetime.datetime:
+        """Return the next occurrence as a UTC datetime."""
+        local = self.getRegionalDefenseTime()
+        # convert to UTC
+        return local.astimezone(datetime.timezone.utc)
         
     
 class ZoneMgr:
