@@ -1,4 +1,4 @@
-KEYWORD_ALLOWED_ALLIANCE_STATUS = ['us', 'ally', 'neutral']
+KEYWORD_ALLOWED_ALLIANCE_STATUS = ['us', 'ally', 'neutral', 'enemy']
 KEYWORD_DEFEND_ALLIANCE_STATUS = ['us', 'ally']
 
 class Alliance:
@@ -24,7 +24,9 @@ class AllyMgr:
         self.ally_dict[new_ally.name] = new_ally
 
     def getAllyDefend(self, name) -> bool:
-        if self.ally_dict[name]:
-            return self.ally_dict[name].defend
-        else:
-            False
+        # Safely return whether an ally will defend.
+        # If the alliance name is unknown, return False instead of raising.
+        ally = self.ally_dict.get(name)
+        if ally is None:
+            return False
+        return ally.defend
